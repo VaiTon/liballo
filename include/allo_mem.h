@@ -26,6 +26,10 @@ void *allo_memset(void *s, int c, size_t n);
 
 #define ALLO_ALIGNMENT _Alignof(max_align_t)
 
+/* Several offsets in this library are rounded with `& ~(align - 1)`. */
+_Static_assert((ALLO_ALIGNMENT & (ALLO_ALIGNMENT - 1)) == 0,
+               "ALLO_ALIGNMENT must be a power of two");
+
 inline static bool allo_size_add(size_t a, size_t b, size_t *out) {
   if (a > (size_t)-1 - b) {
     return false;
@@ -50,10 +54,6 @@ inline static bool allo_align_up_checked(size_t size, size_t align,
   }
   *out = (size + align - 1) & ~(align - 1);
   return true;
-}
-
-inline static size_t allo_align_up(size_t size, size_t align) {
-  return (size + align - 1) & ~(align - 1);
 }
 
 #endif /* ALLO_MEM_H */

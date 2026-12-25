@@ -212,6 +212,6 @@ void *allo_realloc(allo_t *a, void *ptr, size_t old_size, size_t new_size);
 #define ALLO_ALIGNED_BUF(name, size) _Alignas(max_align_t) char(name)[(size)]
 
 #define ALLO_IS_ALIGNED(ptr, align)                                            \
-  (((size_t)(ptr) & ((size_t)(align) - 1)) == 0)
+  ((align) != 0 && (((size_t)(ptr) & ((size_t)(align) - 1)) == 0))
 
 #endif /* ALLO_H */
