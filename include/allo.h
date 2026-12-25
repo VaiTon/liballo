@@ -94,8 +94,10 @@ allo_error_t make_pool_allocator(allo_t *out, allo_t *child, void *buffer,
  * and merging them back together when freed. This significantly reduces
  * external fragmentation compared to simple free lists.
  *
- * If buffer is NULL, it uses the child allocator to allocate the internal
- * memory. A caller-supplied buffer must be aligned to `_Alignof(max_align_t)`.
+ * If buffer is NULL, the buddy region itself is allocated from `child`. Even
+ * with a caller-supplied buffer, `child` is required for the allocator's
+ * internal metadata (free lists and bitmap). A caller-supplied buffer must be
+ * aligned to `_Alignof(max_align_t)` and its size must be a power of two.
  */
 allo_error_t make_buddy_allocator(allo_t *out, allo_t *child, void *buffer,
                                   size_t size);

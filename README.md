@@ -70,12 +70,24 @@ meson test -C build
 
 ### Sanitizers and Valgrind
 
-The project is fully instrumented for ASan, UBSan, and MSan.
+ASan and UBSan are exercised in CI; Clang builds can also use MSan.
 
 ```bash
-# Run tests under Valgrind
-meson test -C build --wrapper valgrind
+# Configure and run a sanitized build
+meson setup build-san -Db_sanitize=address,undefined -Db_lundef=false
+meson test -C build-san
 ```
+
+Valgrind must be run against a build that is **not** sanitized (ASan and
+Valgrind cannot share a process):
+
+```bash
+meson setup build-valgrind -Dbuildtype=debug
+meson test -C build-valgrind --wrapper valgrind
+```
+
+The test harness always enables `assert()` (it undefines `NDEBUG`), so the
+suite stays effective even in `release` builds.
 
 ### Fuzzing (AFL++)
 
