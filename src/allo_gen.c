@@ -7,10 +7,10 @@
 #define POOL_COUNT 8
 // The buddy tier starts with one 16 MiB region and adds a region twice as large
 // as the previous one whenever all are full: 8 regions, about 4 GiB in total.
-#define BUDDY_FIRST_SIZE (16UL * 1024UL * 1024UL)
+#define BUDDY_FIRST_SIZE ((size_t)16 * 1024 * 1024)
 #define BUDDY_MAX_REGIONS 8
-#define SMALL_OBJ_LIMIT 2048UL
-#define MEDIUM_OBJ_LIMIT (1024UL * 1024UL)
+#define SMALL_OBJ_LIMIT ((size_t)2048)
+#define MEDIUM_OBJ_LIMIT ((size_t)1024 * 1024)
 
 static const size_t pool_sizes[POOL_COUNT] = {16,  32,  64,   128,
                                               256, 512, 1024, 2048};

@@ -49,7 +49,7 @@ static_assert(sizeof(buddy_context_t) <= ALLO_MAX_ALLOCATOR_CTX_SIZE,
               "Buddy allocator context exceeds maximum size");
 
 static inline size_t node_index(int level, size_t index) {
-  return (1ULL << level) + index - 1;
+  return ((size_t)1 << level) + index - 1;
 }
 
 static inline void set_bit(uint8_t *bitset, size_t bit) {
