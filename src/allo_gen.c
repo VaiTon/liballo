@@ -1,5 +1,6 @@
 #include "allo.h"
 #include "allo_assert.h"
+#include "allo_buddy.h"
 #include "allo_mem.h"
 #include <stdint.h>
 
@@ -85,6 +86,29 @@ static void *gen_buddy_alloc(gen_state_t *s, size_t size) {
   if (gen_add_buddy(s) != ALLO_OK)
     return NULL;
   return allo_alloc(&s->buddies[s->buddy_count - 1], size);
+}
+
+/*
+ * Returns empty regions to the OS. The last region is destroyed only while the
+ * one before it is empty too, so one spare remains and a program oscillating
+ * around a region boundary does not map and unmap on every call. The first
+ * region holds the pools and is never released.
+ */
+static void gen_release_empty_regions(gen_state_t *s) {
+  while (s->buddy_count > 1 &&
+         allo_buddy_is_empty(&s->buddies[s->buddy_count - 1]) &&
+         allo_buddy_is_empty(&s->buddies[s->buddy_count - 2])) {
+    allo_destroy(&s->buddies[--s->buddy_count]);
+  }
+}
+
+/* Frees a block from the tier that owns it. */
+static void gen_release_block(gen_state_t *s, allo_t *owner, void *ptr,
+                              size_t size) {
+  bool in_buddy = gen_is_buddy(s, owner);
+  allo_free(owner, ptr, size);
+  if (in_buddy)
+    gen_release_empty_regions(s);
 }
 
 /*
@@ -183,7 +207,7 @@ static void *gen_realloc_fn(allo_t *self, void *ptr, size_t old_size,
   if (new_ptr) {
     size_t copy_size = old_size < new_size ? old_size : new_size;
     allo_memcpy(new_ptr, ptr, copy_size);
-    allo_free(owner, ptr, old_size);
+    gen_release_block(s, owner, ptr, old_size);
     return new_ptr;
   }
 
@@ -203,7 +227,7 @@ static void gen_free_fn(allo_t *self, void *ptr, size_t size) {
     ALLO_ASSERT(owner != NULL && "Pointer not owned by this allocator");
     return;
   }
-  allo_free(owner, ptr, size);
+  gen_release_block(s, owner, ptr, size);
 }
 
 static void gen_destroy_fn(allo_t *self) {

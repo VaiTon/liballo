@@ -216,6 +216,55 @@ void test_gen_buddy_growth(void) {
   printf("Buddy growth tests passed!\n");
 }
 
+void test_gen_region_release(void) {
+  printf("Testing General-Purpose Allocator: Empty region release\n");
+  allo_t gen;
+  assert(make_gen_allocator(&gen) == ALLO_OK);
+
+  // 60 blocks of 1 MiB need three buddy regions (16, 32 and 64 MiB): 15 fit in
+  // the first one, which also holds the pools, and 32 in the second.
+  enum { N = 60, IN_SECOND = 20, IN_THIRD = N - 1 };
+  const size_t size = 1024 * 1024UL;
+  unsigned char *ptrs[N];
+
+  // Freeing in both orders empties the second region either before or after the
+  // third one.
+  for (int round = 0; round < 2; round++) {
+    for (int i = 0; i < N; i++) {
+      ptrs[i] = allo_alloc(&gen, size);
+      assert(ptrs[i] != NULL);
+      ptrs[i][0] = (unsigned char)i;
+    }
+    for (int i = 0; i < N; i++) {
+      int j = round == 0 ? i : N - 1 - i;
+      assert(ptrs[j][0] == (unsigned char)j);
+      allo_free(&gen, ptrs[j], size);
+    }
+
+    // The third region went back to the OS, one empty region is kept spare.
+    assert(allo_contains(&gen, ptrs[IN_THIRD]) == ALLO_CONTAINS_NO);
+    assert(allo_contains(&gen, ptrs[IN_SECOND]) == ALLO_CONTAINS_YES);
+  }
+
+  // A region emptied by a realloc that moves the block away is released too.
+  for (int i = 0; i < N; i++) {
+    ptrs[i] = allo_alloc(&gen, size);
+    assert(ptrs[i] != NULL);
+  }
+  for (int i = 0; i < IN_THIRD; i++) {
+    allo_free(&gen, ptrs[i], size);
+  }
+  // Only the last block is left in the third region: move it to a pool.
+  unsigned char *old = ptrs[IN_THIRD];
+  unsigned char *moved = allo_realloc(&gen, old, size, 16);
+  assert(moved != NULL);
+  assert(allo_contains(&gen, old) == ALLO_CONTAINS_NO);
+  allo_free(&gen, moved, 16);
+
+  allo_destroy(&gen);
+  printf("Empty region release tests passed!\n");
+}
+
 #ifndef ALLO_FREESTANDING
 void test_gen_init_failure(void) {
   pid_t pid = fork();
@@ -249,6 +298,7 @@ int main(void) {
   test_gen_spill_realloc();
   test_gen_medium_spill();
   test_gen_buddy_growth();
+  test_gen_region_release();
 #ifndef ALLO_FREESTANDING
   test_gen_init_failure();
 #endif

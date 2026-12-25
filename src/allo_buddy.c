@@ -1,6 +1,7 @@
 #include "allo.h"
 #include "allo_asan.h"
 #include "allo_assert.h"
+#include "allo_buddy.h"
 #include "allo_mem.h"
 
 #include <stdint.h>
@@ -160,6 +161,12 @@ allo_contains_t buddy_contains_fn(allo_t *self, const void *ptr) {
           (char *)ptr < (char *)ctx->buffer + ctx->total_size)
              ? ALLO_CONTAINS_YES
              : ALLO_CONTAINS_NO;
+}
+
+bool allo_buddy_is_empty(allo_t *a) {
+  buddy_context_t *ctx = (buddy_context_t *)a->_state;
+  // Free buddies are always merged, so an empty region is one free root block.
+  return ctx->free_lists[0] != NULL;
 }
 
 void buddy_free_fn(allo_t *self, void *ptr, size_t size) {
