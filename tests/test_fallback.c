@@ -17,6 +17,14 @@ int main(void) {
   assert(make_c_allocator(&libc_primary) == ALLO_OK);
   assert(make_fallback_allocator(&fb, &libc_primary, &fallback) ==
          ALLO_ERR_INVAL);
+
+  // A wrapper around such an allocator is accepted, since it has a contains
+  // callback, but its allocations are refused because it answers UNKNOWN.
+  allo_t mtx_primary;
+  assert(make_mtx_allocator(&mtx_primary, &libc_primary) == ALLO_OK);
+  assert(make_fallback_allocator(&fb, &mtx_primary, &fallback) == ALLO_OK);
+  assert(allo_alloc(&fb, 16) == NULL);
+  allo_destroy(&mtx_primary);
   allo_destroy(&libc_primary);
 #endif
 
