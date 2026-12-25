@@ -82,6 +82,9 @@ void pool_destroy_fn(allo_t *self) {
   pool_context_t *ctx = (pool_context_t *)self->_state;
   if (ctx->own_buffer) {
     allo_free(ctx->child, ctx->buffer, ctx->block_size * ctx->total_blocks);
+  } else {
+    // Hand the caller's buffer back in a usable state.
+    ALLOC_UNPOISON(ctx->buffer, ctx->block_size * ctx->total_blocks);
   }
 }
 

@@ -79,8 +79,21 @@ void test_buffer_alignment(void) {
 }
 
 
+/* The caller owns the buffer again after destroy (checked by ASan). */
+void test_buffer_reuse(void) {
+  printf("Testing Fixed Buffer Allocator: Buffer reuse after destroy\n");
+  ALLO_ALIGNED_BUF(buffer, 1024);
+  allo_t a;
+  assert(make_fixed_buf_allocator(&a, buffer, sizeof(buffer)) == ALLO_OK);
+  assert(allo_alloc(&a, 100) != NULL);
+  allo_destroy(&a);
+  memset(buffer, 0, sizeof(buffer));
+  printf("Fixed Buffer reuse tests passed!\n");
+}
+
 int main(void) {
   test_buffer_validation();
+  test_buffer_reuse();
   test_buffer_allocator();
   test_buffer_boundary();
   test_buffer_alignment();

@@ -162,8 +162,25 @@ void test_buddy_validation(void) {
   printf("Buddy validation tests passed!\n");
 }
 
+/* The caller owns the buffer again after destroy (checked by ASan). */
+void test_buddy_buffer_reuse(void) {
+  printf("Testing Buddy Allocator: Buffer reuse after destroy\n");
+  static ALLO_ALIGNED_BUF(metadata, 1024);
+  static ALLO_ALIGNED_BUF(buffer, 1024);
+  allo_t child, buddy;
+  assert(make_fixed_buf_allocator(&child, metadata, sizeof(metadata)) ==
+         ALLO_OK);
+  assert(make_buddy_allocator(&buddy, &child, buffer, sizeof(buffer)) ==
+         ALLO_OK);
+  allo_destroy(&buddy);
+  memset(buffer, 0, sizeof(buffer));
+  allo_destroy(&child);
+  printf("Buddy buffer reuse tests passed!\n");
+}
+
 int main(void) {
   test_buddy_validation();
+  test_buddy_buffer_reuse();
   test_buddy_basic();
   test_buddy_alignment();
   test_buddy_torture();

@@ -275,6 +275,9 @@ void buddy_destroy_fn(allo_t *self) {
   buddy_context_t *ctx = (buddy_context_t *)self->_state;
   if (ctx->own_buffer && ctx->buffer) {
     allo_free(ctx->child, ctx->buffer, ctx->total_size);
+  } else if (ctx->buffer) {
+    // Hand the caller's buffer back in a usable state.
+    ALLOC_UNPOISON(ctx->buffer, ctx->total_size);
   }
   if (ctx->free_lists) {
     int num_levels = ctx->max_order - get_order(ctx->min_block_size) + 1;

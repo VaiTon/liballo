@@ -90,7 +90,8 @@ void buf_free_fn(allo_t *self, void *ptr, size_t size) {
 
 void buf_destroy_fn(allo_t *self) {
   allocator_buf_context_t *ctx = (allocator_buf_context_t *)self->_state;
-  ALLOC_POISON(ctx->buffer, ctx->size);
+  // Hand the caller's buffer back in a usable state.
+  ALLOC_UNPOISON(ctx->buffer, ctx->size);
 }
 
 // Factory to create a buffer allocator

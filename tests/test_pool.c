@@ -90,9 +90,21 @@ void test_pool_external_block_size(void) {
   printf("External buffer block size tests passed!\n");
 }
 
+/* The caller owns the buffer again after destroy (checked by ASan). */
+void test_pool_buffer_reuse(void) {
+  printf("Testing Pool Allocator: Buffer reuse after destroy\n");
+  ALLO_ALIGNED_BUF(buffer, 1024);
+  allo_t pool;
+  assert(make_pool_allocator(&pool, NULL, buffer, 64, 16) == ALLO_OK);
+  allo_destroy(&pool);
+  memset(buffer, 0, sizeof(buffer));
+  printf("Pool buffer reuse tests passed!\n");
+}
+
 int main(void) {
   test_pool_validation();
   test_pool_external_block_size();
+  test_pool_buffer_reuse();
   test_pool_allocator();
   test_pool_exhaustive();
   return 0;
