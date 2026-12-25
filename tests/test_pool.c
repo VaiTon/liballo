@@ -72,8 +72,27 @@ void test_pool_validation(void) {
   printf("Pool validation tests passed!\n");
 }
 
+/* With a caller buffer the block size cannot be rounded up silently: the pool
+ * would use more memory than the caller reserved. */
+void test_pool_external_block_size(void) {
+  printf("Testing Pool Allocator: External buffer block size\n");
+  size_t align = _Alignof(max_align_t);
+  ALLO_ALIGNED_BUF(buffer, 1024);
+  allo_t pool;
+
+  assert(make_pool_allocator(&pool, NULL, buffer, align + 1, 10) ==
+         ALLO_ERR_INVAL);
+  assert(make_pool_allocator(&pool, NULL, buffer, align / 2, 10) ==
+         ALLO_ERR_INVAL);
+  assert(make_pool_allocator(&pool, NULL, buffer, 2 * align, 10) == ALLO_OK);
+
+  allo_destroy(&pool);
+  printf("External buffer block size tests passed!\n");
+}
+
 int main(void) {
   test_pool_validation();
+  test_pool_external_block_size();
   test_pool_allocator();
   test_pool_exhaustive();
   return 0;

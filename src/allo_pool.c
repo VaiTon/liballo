@@ -107,6 +107,11 @@ allo_error_t make_pool_allocator(allo_t *out, allo_t *child, void *buffer,
                              &ctx->block_size)) {
     return ALLO_ERR_INVAL;
   }
+  // A caller buffer was sized for the requested block size: rounding it up
+  // would make the pool run past the end of that buffer.
+  if (buffer && ctx->block_size != block_size) {
+    return ALLO_ERR_INVAL;
+  }
   ctx->total_blocks = total_blocks;
   ctx->own_buffer = (buffer == NULL);
 

@@ -82,7 +82,9 @@ allo_error_t make_arena_allocator(allo_t *out, allo_t *child,
  * frequent allocations of objects of the same size.
  *
  * If buffer is NULL, it uses the child allocator to allocate the pool buffer.
- * A caller-supplied buffer must be aligned to `_Alignof(max_align_t)`.
+ * A caller-supplied buffer must be aligned to `_Alignof(max_align_t)`, hold at
+ * least `block_size * total_blocks` bytes, and `block_size` must be a multiple
+ * of `_Alignof(max_align_t)`; otherwise ALLO_ERR_INVAL is returned.
  */
 allo_error_t make_pool_allocator(allo_t *out, allo_t *child, void *buffer,
                                  size_t block_size, size_t total_blocks);
