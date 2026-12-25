@@ -70,6 +70,7 @@ void *buf_realloc_fn(allo_t *self, void *ptr, size_t old_size,
 
   // Fallback: if shrinking, just return. If growing, try to allocate new.
   if (new_size <= old_size) {
+    ALLOC_POISON((char *)ptr + new_size, old_size - new_size);
     return ptr;
   }
 

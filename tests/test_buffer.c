@@ -91,7 +91,30 @@ void test_buffer_reuse(void) {
   printf("Fixed Buffer reuse tests passed!\n");
 }
 
+/* Shrinking a block that is not the last one must still poison its tail. */
+void test_buffer_shrink_poisoning(void) {
+  printf("Testing Fixed Buffer Allocator: Poisoning on shrink\n");
+  static ALLO_ALIGNED_BUF(buffer, 1024);
+  allo_t a;
+  assert(make_fixed_buf_allocator(&a, buffer, sizeof(buffer)) == ALLO_OK);
+  unsigned char *p = allo_alloc(&a, 64);
+  assert(p != NULL);
+  assert(allo_alloc(&a, 16) != NULL);
+  memset(p, 0x42, 64);
+
+  unsigned char *q = allo_realloc(&a, p, 64, 8);
+  assert(q == p && q[7] == 0x42);
+#ifdef ALLO_TEST_POISONED
+  assert(!ALLO_TEST_POISONED(q + 7));
+  assert(ALLO_TEST_POISONED(q + 8));
+  assert(ALLO_TEST_POISONED(q + 63));
+#endif
+  allo_destroy(&a);
+  printf("Fixed Buffer Allocator shrink poisoning tests passed!\n");
+}
+
 int main(void) {
+  test_buffer_shrink_poisoning();
   test_buffer_validation();
   test_buffer_reuse();
   test_buffer_allocator();

@@ -7,6 +7,19 @@
   #undef NDEBUG
 #endif
 
+/* ALLO_TEST_POISONED(p) is only defined when ASan can answer the question. */
+#if defined(__SANITIZE_ADDRESS__)
+  #define ALLO_TEST_HAS_ASAN
+#elif defined(__clang__)
+  #if __has_feature(address_sanitizer)
+    #define ALLO_TEST_HAS_ASAN
+  #endif
+#endif
+#ifdef ALLO_TEST_HAS_ASAN
+  #include <sanitizer/asan_interface.h>
+  #define ALLO_TEST_POISONED(p) __asan_address_is_poisoned(p)
+#endif
+
 #ifdef ALLO_FREESTANDING
 
   #pragma GCC diagnostic ignored "-Wpedantic"

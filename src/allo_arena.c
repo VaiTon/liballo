@@ -146,6 +146,7 @@ void *arena_realloc_fn(allo_t *self, void *ptr, size_t old_size,
 
   // Arenas don't reclaim space
   if (new_size <= old_size) {
+    ALLOC_POISON((char *)ptr + new_size, old_size - new_size);
     return ptr;
   }
 
