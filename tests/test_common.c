@@ -1,3 +1,4 @@
+#include "../src/allo_order.h"
 #include "allo.h"
 #include "test_harness.h"
 
@@ -56,7 +57,23 @@ void test_zero_alloc(void) {
   printf("Zero allocation test passed\n");
 }
 
+/* get_order() must agree with its definition around every power of two. */
+void test_get_order(void) {
+  printf("Testing get_order\n");
+  assert(get_order(0) == 0);
+  assert(get_order(1) == 0);
+  for (int order = 1; order < (int)(sizeof(size_t) * 8) - 1; order++) {
+    size_t size = (size_t)1 << order;
+    assert(get_order(size) == order);
+    assert(get_order(size + 1) == order + 1);
+    if (order > 1)
+      assert(get_order(size - 1) == order);
+  }
+  printf("get_order tests passed!\n");
+}
+
 int main(void) {
+  test_get_order();
   test_alignment();
   test_zero_alloc();
   return 0;

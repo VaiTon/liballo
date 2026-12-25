@@ -2,7 +2,7 @@
 #include "allo_assert.h"
 #include "allo_buddy.h"
 #include "allo_mem.h"
-#include <stdint.h>
+#include "allo_order.h"
 
 #define POOL_COUNT 8
 // The buddy tier starts with one 16 MiB region and adds a region twice as large
@@ -28,33 +28,10 @@ typedef struct {
   gen_state_t *state;
 } gen_context_t;
 
-static const uint8_t pool_index_table[128] = {
-    0,                                              // 1..16 bytes
-    1,                                              // 17..32 bytes
-    2, 2,                                           // 33..64 bytes
-    3, 3, 3, 3,                                     // 65..128 bytes
-    4, 4, 4, 4, 4, 4, 4, 4,                         // 129..256 bytes
-    5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, // 257..512 bytes
-
-    // 513..1024 bytes
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 6, 6,
-
-    // 1025..2048 bytes
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7};
-
+/* Pool sizes are consecutive powers of two starting at 16 = 2^4. */
 static inline int get_pool_index(size_t size) {
-  if (size == 0)
-    return 0;
-
-  size_t idx = (size - 1) >> 4;
-
-  if (idx > 127)
-    return 7;
-
-  return pool_index_table[idx];
+  int order = get_order(size);
+  return order > 4 ? order - 4 : 0;
 }
 
 static bool gen_is_buddy(const gen_state_t *s, const allo_t *a) {
