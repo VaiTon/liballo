@@ -80,6 +80,104 @@ void test_gen_realloc_same_tier(void) {
   printf("Same-tier realloc tests passed!\n");
 }
 
+void test_gen_small_spill(void) {
+  printf("Testing General-Purpose Allocator: Small-tier spill\n");
+  allo_t gen;
+  assert(make_gen_allocator(&gen) == ALLO_OK);
+
+  // The 16-byte pool holds 4096 blocks; the rest must spill to the buddy
+  // tier instead of failing.
+  enum { N = 5000 };
+  unsigned char *ptrs[N];
+  for (int i = 0; i < N; i++) {
+    ptrs[i] = allo_alloc(&gen, 16);
+    assert(ptrs[i] != NULL);
+    ptrs[i][0] = (unsigned char)i;
+    ptrs[i][15] = (unsigned char)(i * 7);
+  }
+  for (int i = 0; i < N; i++) {
+    assert(ptrs[i][0] == (unsigned char)i);
+    assert(ptrs[i][15] == (unsigned char)(i * 7));
+    assert(allo_contains(&gen, ptrs[i]) == ALLO_CONTAINS_YES);
+  }
+  for (int i = 0; i < N; i++) {
+    allo_free(&gen, ptrs[i], 16);
+  }
+
+  allo_destroy(&gen);
+  printf("Small-tier spill tests passed!\n");
+}
+
+void test_gen_spill_realloc(void) {
+  printf("Testing General-Purpose Allocator: Spilled realloc\n");
+  allo_t gen;
+  assert(make_gen_allocator(&gen) == ALLO_OK);
+
+  enum { N = 4100 };
+  unsigned char *ptrs[N];
+  for (int i = 0; i < N; i++) {
+    ptrs[i] = allo_alloc(&gen, 16);
+    assert(ptrs[i] != NULL);
+    memset(ptrs[i], 0x5A, 16);
+  }
+
+  // ptrs[N - 1] was served by the buddy tier. Move it into a pool that still
+  // has room, then into the medium tier and back to a small allocation.
+  unsigned char *p = ptrs[N - 1];
+  p = allo_realloc(&gen, p, 16, 48);
+  assert(p != NULL);
+  for (int i = 0; i < 16; i++)
+    assert(p[i] == 0x5A);
+
+  p = allo_realloc(&gen, p, 48, 8192);
+  assert(p != NULL);
+  for (int i = 0; i < 16; i++)
+    assert(p[i] == 0x5A);
+
+  p = allo_realloc(&gen, p, 8192, 16);
+  assert(p != NULL);
+  for (int i = 0; i < 16; i++)
+    assert(p[i] == 0x5A);
+  ptrs[N - 1] = p;
+
+  for (int i = 0; i < N; i++) {
+    assert(ptrs[i][0] == 0x5A);
+    allo_free(&gen, ptrs[i], 16);
+  }
+
+  allo_destroy(&gen);
+  printf("Spilled realloc tests passed!\n");
+}
+
+void test_gen_medium_spill(void) {
+  printf("Testing General-Purpose Allocator: Medium-tier spill\n");
+  allo_t gen;
+  assert(make_gen_allocator(&gen) == ALLO_OK);
+
+  // The buddy region is 16 MiB, so 20 allocations of 1 MiB cannot all fit
+  // there; the remaining ones must be served by the page allocator.
+  enum { N = 20 };
+  const size_t size = 1024 * 1024UL;
+  unsigned char *ptrs[N];
+  for (int i = 0; i < N; i++) {
+    ptrs[i] = allo_alloc(&gen, size);
+    assert(ptrs[i] != NULL);
+    ptrs[i][0] = (unsigned char)i;
+    ptrs[i][size - 1] = (unsigned char)(i + 1);
+  }
+  for (int i = 0; i < N; i++) {
+    assert(allo_contains(&gen, ptrs[i]) == ALLO_CONTAINS_YES);
+    assert(ptrs[i][0] == (unsigned char)i);
+    assert(ptrs[i][size - 1] == (unsigned char)(i + 1));
+  }
+  for (int i = 0; i < N; i++) {
+    allo_free(&gen, ptrs[i], size);
+  }
+
+  allo_destroy(&gen);
+  printf("Medium-tier spill tests passed!\n");
+}
+
 #ifndef ALLO_FREESTANDING
 void test_gen_init_failure(void) {
   pid_t pid = fork();
@@ -109,6 +207,9 @@ void test_gen_init_failure(void) {
 int main(void) {
   test_gen_basic();
   test_gen_realloc_same_tier();
+  test_gen_small_spill();
+  test_gen_spill_realloc();
+  test_gen_medium_spill();
 #ifndef ALLO_FREESTANDING
   test_gen_init_failure();
 #endif

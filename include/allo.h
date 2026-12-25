@@ -128,9 +128,13 @@ allo_error_t make_c_allocator(allo_t *out);
  * A high-performance, general-purpose allocator.
  *
  * It uses a multi-tiered strategy:
- * - Small objects (< 2KB) are handled by specialized pool allocators.
- * - Medium objects (2KB - 1MB) are handled by a buddy allocator.
- * - Large objects (> 1MB) are handled directly by the page allocator.
+ * - Small objects (<= 2 KiB) are handled by specialized pool allocators.
+ * - Medium objects (2 KiB - 1 MiB) are handled by a buddy allocator.
+ * - Large objects (> 1 MiB) are handled directly by the page allocator.
+ *
+ * When a tier is exhausted, requests spill to the next tier and finally to the
+ * page allocator, so capacity is limited by the OS rather than by the fixed
+ * size of the internal pools and buddy region.
  */
 allo_error_t make_gen_allocator(allo_t *out);
 #endif

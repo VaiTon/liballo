@@ -57,6 +57,7 @@ meson test -C build
   - **Arena Allocator**: A growable region-based allocator that handles allocations in large blocks.
   - **Pool Allocator**: Manages fixed-size blocks with a free list for $O(1)$ allocation and deallocation.
   - **Buddy Allocator**: A binary buddy allocator that minimizes fragmentation by splitting and merging power-of-two blocks.
+  - **General-Purpose Allocator**: A tiered allocator (size-class pools → buddy → pages) that spills to the next tier when one is exhausted.
   - **Locking Wrapper**: A thread-safe wrapper that adds a mutex around any existing allocator.
   - **Fallback Allocator**: A compositor that tries a primary allocator first, then spills over to a secondary one.
 - **Containment API**: A tristate interface (`YES`, `NO`, `UNKNOWN`) to query if an allocator owns a specific pointer, enabling intelligent routing and realloc spillover.

@@ -1,4 +1,5 @@
 #include "allo.h"
+#include "allo_assert.h"
 #include "allo_mem.h"
 #include <stdint.h>
 
@@ -51,6 +52,34 @@ static inline int get_pool_index(size_t size) {
   return pool_index_table[idx];
 }
 
+/*
+ * Returns the tier that owns `ptr`, or NULL when the pointer was not allocated
+ * by this allocator. `size` is only a hint used to probe the expected pool
+ * first: ownership is always decided by containment so that requests which
+ * spilled to a larger tier are routed back to the allocator that really served
+ * them.
+ */
+static allo_t *gen_owner(gen_state_t *s, const void *ptr, size_t size) {
+  if (size > 0 && size <= SMALL_OBJ_LIMIT) {
+    int idx = get_pool_index(size);
+    if (allo_contains(&s->pools[idx], ptr) == ALLO_CONTAINS_YES)
+      return &s->pools[idx];
+  }
+  for (int i = 0; i < POOL_COUNT; i++) {
+    if (allo_contains(&s->pools[i], ptr) == ALLO_CONTAINS_YES)
+      return &s->pools[i];
+  }
+  // Pool buffers are carved out of the buddy buffer, so pools must be checked
+  // before the buddy allocator.
+  if (allo_contains(&s->buddy, ptr) == ALLO_CONTAINS_YES)
+    return &s->buddy;
+  if (allo_contains(&s->page, ptr) == ALLO_CONTAINS_YES)
+    return &s->page;
+  return NULL;
+}
+
+static void gen_free_fn(allo_t *self, void *ptr, size_t size);
+
 static void *gen_alloc_fn(allo_t *self, size_t size) {
   if (size == 0)
     return NULL;
@@ -59,12 +88,24 @@ static void *gen_alloc_fn(allo_t *self, size_t size) {
 
   if (size <= SMALL_OBJ_LIMIT) {
     int idx = get_pool_index(size);
-    return allo_alloc(&s->pools[idx], size);
-  } else if (size <= MEDIUM_OBJ_LIMIT) {
-    return allo_alloc(&s->buddy, size);
-  } else {
+    void *ptr = allo_alloc(&s->pools[idx], size);
+    if (ptr)
+      return ptr;
+    // The pool for this size class is exhausted: spill to the buddy tier and
+    // finally to the OS. This keeps a general-purpose allocator usable even
+    // when one size class is over-subscribed.
+    ptr = allo_alloc(&s->buddy, size);
+    if (ptr)
+      return ptr;
     return allo_alloc(&s->page, size);
   }
+  if (size <= MEDIUM_OBJ_LIMIT) {
+    void *ptr = allo_alloc(&s->buddy, size);
+    if (ptr)
+      return ptr;
+    return allo_alloc(&s->page, size);
+  }
+  return allo_alloc(&s->page, size);
 }
 
 static void *gen_realloc_fn(allo_t *self, void *ptr, size_t old_size,
@@ -72,36 +113,46 @@ static void *gen_realloc_fn(allo_t *self, void *ptr, size_t old_size,
   if (!ptr)
     return gen_alloc_fn(self, new_size);
   if (new_size == 0) {
-    self->_free_mem(self, ptr, old_size);
+    gen_free_fn(self, ptr, old_size);
     return NULL;
   }
 
   gen_context_t *ctx = (gen_context_t *)self->_state;
   gen_state_t *s = ctx->state;
-
-  // If it stays in the same tier, try tier-specific realloc
-  if (old_size <= SMALL_OBJ_LIMIT && new_size <= SMALL_OBJ_LIMIT) {
-    int old_idx = get_pool_index(old_size);
-    int new_idx = get_pool_index(new_size);
-    if (old_idx == new_idx) {
-      return allo_realloc(&s->pools[old_idx], ptr, old_size, new_size);
-    }
-  } else if (old_size > SMALL_OBJ_LIMIT && old_size <= MEDIUM_OBJ_LIMIT &&
-             new_size > SMALL_OBJ_LIMIT && new_size <= MEDIUM_OBJ_LIMIT) {
-    return allo_realloc(&s->buddy, ptr, old_size, new_size);
-  } else if (old_size > MEDIUM_OBJ_LIMIT && new_size > MEDIUM_OBJ_LIMIT) {
-    return allo_realloc(&s->page, ptr, old_size, new_size);
+  allo_t *owner = gen_owner(s, ptr, old_size);
+  if (!owner) {
+    ALLO_ASSERT(owner != NULL && "Pointer not owned by this allocator");
+    return NULL;
   }
 
-  // Crossing tiers or moving between pools: manual move
-  void *new_ptr = gen_alloc_fn(self, new_size);
-  if (!new_ptr)
-    return NULL;
+  // Resize in place when the destination is the tier that already owns the
+  // block. Otherwise fall through to a cross-tier move.
+  if (new_size <= SMALL_OBJ_LIMIT) {
+    int idx = get_pool_index(new_size);
+    if (owner == &s->pools[idx])
+      return allo_realloc(owner, ptr, old_size, new_size);
+  } else if (new_size <= MEDIUM_OBJ_LIMIT) {
+    if (owner == &s->buddy) {
+      void *resized = allo_realloc(owner, ptr, old_size, new_size);
+      if (resized)
+        return resized;
+    }
+  } else if (owner == &s->page) {
+    return allo_realloc(owner, ptr, old_size, new_size);
+  }
 
-  size_t copy_size = old_size < new_size ? old_size : new_size;
-  allo_memcpy(new_ptr, ptr, copy_size);
-  self->_free_mem(self, ptr, old_size);
-  return new_ptr;
+  // Move to the preferred tier for the new size.
+  void *new_ptr = gen_alloc_fn(self, new_size);
+  if (new_ptr) {
+    size_t copy_size = old_size < new_size ? old_size : new_size;
+    allo_memcpy(new_ptr, ptr, copy_size);
+    allo_free(owner, ptr, old_size);
+    return new_ptr;
+  }
+
+  // Preferred tier is full: retry with the owner, which may still be able to
+  // resize in place (e.g. a pool block or a buddy block of the same order).
+  return allo_realloc(owner, ptr, old_size, new_size);
 }
 
 static void gen_free_fn(allo_t *self, void *ptr, size_t size) {
@@ -110,48 +161,35 @@ static void gen_free_fn(allo_t *self, void *ptr, size_t size) {
   gen_context_t *ctx = (gen_context_t *)self->_state;
   gen_state_t *s = ctx->state;
 
-  if (size <= SMALL_OBJ_LIMIT) {
-    int idx = get_pool_index(size);
-    allo_free(&s->pools[idx], ptr, size);
-  } else if (size <= MEDIUM_OBJ_LIMIT) {
-    allo_free(&s->buddy, ptr, size);
-  } else {
-    allo_free(&s->page, ptr, size);
+  allo_t *owner = gen_owner(s, ptr, size);
+  if (!owner) {
+    ALLO_ASSERT(owner != NULL && "Pointer not owned by this allocator");
+    return;
   }
+  allo_free(owner, ptr, size);
 }
 
 static void gen_destroy_fn(allo_t *self) {
   gen_context_t *ctx = (gen_context_t *)self->_state;
   gen_state_t *s = ctx->state;
 
-  // Pools and Buddy are backed by child allocators, we should destroy them
-  // but they don't destroy their child.
-  // Actually, Pools are backed by Buddy, Buddy by Page.
+  // Tear down pools before buddy (they return their buffers to it) and buddy
+  // before page (it returns its buffer and metadata to it). None of these
+  // allocators destroy their child, so ordering is explicit here.
   for (int i = 0; i < POOL_COUNT; i++) {
     allo_destroy(&s->pools[i]);
   }
   allo_destroy(&s->buddy);
 
-  // Save page allocator to free the state itself
+  // `s` itself lives in a page owned by this allocator; destroying the page
+  // allocator reclaims it together with every other mapping.
   allo_t page = s->page;
   allo_destroy(&page);
 }
 
 static allo_contains_t gen_contains_fn(allo_t *self, const void *ptr) {
   gen_context_t *ctx = (gen_context_t *)self->_state;
-  gen_state_t *s = ctx->state;
-
-  // Check tiers from smallest to largest
-  for (int i = 0; i < POOL_COUNT; i++) {
-    if (allo_contains(&s->pools[i], ptr) == ALLO_CONTAINS_YES)
-      return ALLO_CONTAINS_YES;
-  }
-  if (allo_contains(&s->buddy, ptr) == ALLO_CONTAINS_YES)
-    return ALLO_CONTAINS_YES;
-  if (allo_contains(&s->page, ptr) == ALLO_CONTAINS_YES)
-    return ALLO_CONTAINS_YES;
-
-  return ALLO_CONTAINS_NO;
+  return gen_owner(ctx->state, ptr, 0) ? ALLO_CONTAINS_YES : ALLO_CONTAINS_NO;
 }
 
 allo_error_t make_gen_allocator(allo_t *out) {
