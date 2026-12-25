@@ -43,6 +43,16 @@ else
 
     afl = find_program('afl-fuzz', required: false)
     if afl.found()
-        executable('fuzz_allocator', 'fuzz_allocator.c', dependencies: [liballo])
+        # With an AFL++ compiler, run many inputs per process (persistent mode):
+        # its libFuzzer driver calls LLVMFuzzerTestOneInput directly. Other
+        # compilers build a program that reads one input file.
+        fuzz_args = is_afl ? ['-DFUZZING_DRIVER', '-fsanitize=fuzzer'] : []
+        executable(
+            'fuzz_allocator',
+            'fuzz_allocator.c',
+            dependencies: [liballo],
+            c_args: fuzz_args,
+            link_args: fuzz_args,
+        )
     endif
 endif

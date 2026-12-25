@@ -20,6 +20,7 @@ CC=afl-clang-lto CXX=afl-clang-lto++ \
 meson setup "${BUILD_DIR}" --wipe \
     -Db_sanitize=address,undefined \
     -Db_lundef=false \
+    -Ddefault_library=static \
     -Dbuildtype=debugoptimized
 
 echo "[*] Building fuzz target..."
@@ -56,6 +57,4 @@ echo "[+] Initialized corpus in ${IN_DIR}"
 echo ""
 echo "[+] Setup complete!"
 echo "[*] To start fuzzing, run:"
-echo "    AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_CPUFREQ=1 afl-fuzz -i ${IN_DIR} -o ${OUT_DIR} -- ${FUZZ_TARGET} @@"
-echo ""
-echo "[?] Tip: You can also use '-' instead of '@@' if your fuzzer reads from stdin."
+echo "    AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_CPUFREQ=1 afl-fuzz -i ${IN_DIR} -o ${OUT_DIR} -t 5000+ -m none -- ${FUZZ_TARGET}"

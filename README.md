@@ -99,7 +99,7 @@ We provide a high-entropy fuzzing harness and an automation script for AFL++:
 
 # 2. Start the fuzzer
 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_CPUFREQ=1 \
-afl-fuzz -i fuzz_in -o fuzz_out -- ./build-afl/tests/fuzz_allocator @@
+afl-fuzz -i fuzz_in -o fuzz_out -t 5000+ -m none -- ./build-afl/tests/fuzz_allocator
 ```
 
 The fuzzer includes **data integrity verification** using magic bytes to catch overlapping allocations and memory corruption bugs.
