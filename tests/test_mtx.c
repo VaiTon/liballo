@@ -32,7 +32,8 @@ int main(void) {
   make_c_allocator(&base);
   assert(make_mtx_allocator(&mt, &base) == ALLO_OK);
 
-  thrd_t threads[THREAD_COUNT];
+  // Zeroed because MSan does not see thrd_create() writing the handles.
+  thrd_t threads[THREAD_COUNT] = {0};
   struct thread_data data = {&mt, 16};
 
   for (int i = 0; i < THREAD_COUNT; i++) {
