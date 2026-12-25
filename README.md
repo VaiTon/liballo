@@ -1,6 +1,8 @@
 # liballo 👋
 
-`liballo` is a lightweight, extensible memory allocator library for C. It provides a unified interface for various memory management strategies, ranging from simple standard library wrappers to high-performance arena and pool allocators.
+`liballo` is a lightweight, extensible memory allocator library for C. It provides a unified interface for various memory management strategies, from simple standard library wrappers to arena, pool and buddy allocators.
+
+The goals of the project, in order of priority, are to be **correct**, **simple** and **fast**.
 
 ## Usage Example
 
@@ -29,6 +31,18 @@ int main(void) {
 - [Ninja](https://ninja-build.org/)
 - A C11-compliant compiler (Clang recommended for best diagnostic support)
 
+### Platforms
+
+liballo is developed and tested on Linux, with GCC and Clang.
+
+A freestanding build (no C library) is available on x86_64 Linux only. It does
+not include the C, page, locking and general-purpose allocators:
+
+```bash
+meson setup build-freestanding -Dfreestanding=true -Dbenchmarks=false -Dexamples=false
+ninja -C build-freestanding
+```
+
 ### Building
 
 ```bash
@@ -37,6 +51,19 @@ meson setup build
 
 # Compile the library and tests
 ninja -C build
+```
+
+The first setup downloads the benchmark framework; pass `-Dbenchmarks=false` to
+skip it.
+
+### Installing
+
+```bash
+# Install the library
+meson install -C build
+
+# Compile a program against it
+cc app.c $(pkg-config --cflags --libs liballo)
 ```
 
 ### Running Tests
@@ -55,18 +82,18 @@ meson test -C build
   - **Page Allocator**: Directly requests pages from the OS (`mmap`). Each allocation is page-aligned.
   - **Fixed Buffer Allocator**: A fast, linear allocator that operates on a pre-allocated memory block.
   - **Arena Allocator**: A growable region-based allocator that handles allocations in large blocks.
-  - **Pool Allocator**: Manages fixed-size blocks with a free list for $O(1)$ allocation and deallocation.
+  - **Pool Allocator**: Manages fixed-size blocks with a free list for $O(1)$ allocation and deallocation. With a caller-supplied buffer, the block size must be a multiple of `_Alignof(max_align_t)`.
   - **Buddy Allocator**: A binary buddy allocator that minimizes fragmentation by splitting and merging power-of-two blocks.
-  - **General-Purpose Allocator**: A tiered allocator (size-class pools → buddy → pages) that spills to the next tier when one is exhausted.
+  - **General-Purpose Allocator**: A ready-to-use allocator for requests of any size.
   - **Locking Wrapper**: A thread-safe wrapper that adds a mutex around any existing allocator.
-  - **Fallback Allocator**: A compositor that tries a primary allocator first, then spills over to a secondary one.
+  - **Fallback Allocator**: A compositor that tries a primary allocator first, then spills over to a secondary one. The primary must be able to tell which pointers it owns, so it cannot be the C allocator.
 - **Containment API**: A tristate interface (`YES`, `NO`, `UNKNOWN`) to query if an allocator owns a specific pointer, enabling intelligent routing and realloc spillover.
-- **Internal Safety**: Specialized allocators use ownership checks as internal guards to prevent "pointer mixing" and accidental memory corruption.
-- **No-Stdlib Support**: Can be compiled without the standard C library (`ALLO_FREESTANDING`) for embedded or kernel-space use.
+- **Thread Safety**: Only the C allocator and the locking wrapper are safe to use from several threads.
+- **No-Stdlib Support**: Can be compiled without the standard C library (see [Platforms](#platforms)).
 
 ## Advanced Testing & Verification
 
-`liballo` is built for stability and includes a comprehensive suite of verification tools.
+Correctness comes first, so `liballo` is checked with unit tests, sanitizers, Valgrind and fuzzing.
 
 ### Sanitizers and Valgrind
 
@@ -94,7 +121,7 @@ suite stays effective even in `release` builds.
 We provide a high-entropy fuzzing harness and an automation script for AFL++:
 
 ```bash
-# 1. Setup the AFL++ build environment and seeds
+# 1. Setup the AFL++ build environment and seeds (needs afl-clang-lto)
 ./scripts/fuzz.sh
 
 # 2. Start the fuzzer
@@ -106,4 +133,4 @@ The fuzzer includes **data integrity verification** using magic bytes to catch o
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
