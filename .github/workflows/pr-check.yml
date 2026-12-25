@@ -173,7 +173,9 @@ jobs:
           # 30 minutes on weekly and manual runs, 60 seconds on pushes and PRs.
           FUZZ_SECONDS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 1800 || 60 }}
         run: |
-          afl-fuzz -i fuzz_in -o fuzz_out -V "$FUZZ_SECONDS" -t 5000+ -m none -- ./build-afl/tests/fuzz_allocator
+          # The committed and cached corpora overlap: fuzz only what adds coverage.
+          afl-cmin -i fuzz_in -o fuzz_min -t 5000 -m none -- ./build-afl/tests/fuzz_allocator @@
+          afl-fuzz -i fuzz_min -o fuzz_out -V "$FUZZ_SECONDS" -t 5000+ -m none -- ./build-afl/tests/fuzz_allocator
 
       # Keep only the inputs that add coverage, so the cache does not grow forever.
       - name: Minimize corpus
