@@ -37,6 +37,37 @@ jobs:
       - name: Run tests
         run: meson test -C build --print-errorlogs
 
+  # Code paths that the default build on Linux with GCC or Clang never takes.
+  fallback-paths:
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+    runs-on: ubuntu-latest
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build build-essential clang
+
+      - name: Install Meson
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install meson
+
+      - name: Configure build
+        run: meson setup build-fallback -Db_sanitize=address,undefined -Db_lundef=false -Dbuildtype=debug -Dc_args="-DALLO_NO_MREMAP -DALLO_NO_BUILTINS"
+
+      - name: Build
+        run: ninja -C build-fallback -v
+
+      - name: Run tests
+        run: meson test -C build-fallback --print-errorlogs
+
   freestanding:
     runs-on: ubuntu-latest
     steps:
