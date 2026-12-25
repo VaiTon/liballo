@@ -129,21 +129,19 @@ jobs:
 
   fuzz:
     runs-on: ubuntu-latest
+    # Official AFL++ image: the distribution package is older and its afl-cmin
+    # crashed and hung the job.
+    container: aflplusplus/aflplusplus:v5.03c@sha256:937e565ccede968cafb8caff10839c3ba4570fcbb738b83073fa6faa04889dec
+    # The longest session is 30 minutes: stop a stuck job well before the default.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v6.0.2
 
-      - name: Install system packages
+      - name: Install build tools
         run: |
-          sudo apt-get update
-          # Try installing afl++ (preferred), fallback to afl
-          sudo apt-get install -y ninja-build build-essential clang python3-pip || true
-          sudo apt-get install -y afl++ || sudo apt-get install -y afl || true
-
-      - name: Install Meson
-        run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install meson
+          apt-get update
+          apt-get install -y meson ninja-build
 
       # The corpus found by earlier runs, so each run resumes where they stopped.
       - name: Restore fuzzing corpus
