@@ -1,6 +1,12 @@
 #ifndef TEST_HARNESS_H
 #define TEST_HARNESS_H
 
+/* Tests are assertions; never let a release build (NDEBUG) turn them off.
+ * This also avoids reading uninitialized allocator state in test code. */
+#ifdef NDEBUG
+  #undef NDEBUG
+#endif
+
 #ifdef ALLO_FREESTANDING
 
   #pragma GCC diagnostic ignored "-Wpedantic"
