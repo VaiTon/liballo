@@ -154,8 +154,8 @@ void test_gen_medium_spill(void) {
   allo_t gen;
   assert(make_gen_allocator(&gen) == ALLO_OK);
 
-  // The buddy region is 16 MiB, so 20 allocations of 1 MiB cannot all fit
-  // there; the remaining ones must be served by the page allocator.
+  // The first buddy region is 16 MiB, so 20 allocations of 1 MiB cannot all
+  // fit there; the remaining ones must be served by an added region.
   enum { N = 20 };
   const size_t size = 1024 * 1024UL;
   unsigned char *ptrs[N];
@@ -176,6 +176,44 @@ void test_gen_medium_spill(void) {
 
   allo_destroy(&gen);
   printf("Medium-tier spill tests passed!\n");
+}
+
+void test_gen_buddy_growth(void) {
+  printf("Testing General-Purpose Allocator: Buddy growth\n");
+  allo_t gen;
+  assert(make_gen_allocator(&gen) == ALLO_OK);
+
+  // Enough small objects to fill the first 16 MiB buddy region several times
+  // over once the 16-byte pool is exhausted.
+  enum { N = 600000 };
+  unsigned char **ptrs = malloc(N * sizeof(*ptrs));
+  assert(ptrs != NULL);
+  for (int i = 0; i < N; i++) {
+    ptrs[i] = allo_alloc(&gen, 16);
+    assert(ptrs[i] != NULL);
+    ptrs[i][0] = (unsigned char)i;
+  }
+
+  // Spilled objects must still be packed, not given one page each.
+  uintptr_t a = (uintptr_t)ptrs[N - 2], b = (uintptr_t)ptrs[N - 1];
+  assert((a < b ? b - a : a - b) < 4096);
+
+  // A block living in an added region is resized and freed like any other.
+  unsigned char *p = allo_realloc(&gen, ptrs[N - 1], 16, 8192);
+  assert(p != NULL && p[0] == (unsigned char)(N - 1));
+  p = allo_realloc(&gen, p, 8192, 4096);
+  assert(p != NULL && p[0] == (unsigned char)(N - 1));
+  assert(allo_contains(&gen, p) == ALLO_CONTAINS_YES);
+  allo_free(&gen, p, 4096);
+
+  for (int i = 0; i < N - 1; i++) {
+    assert(ptrs[i][0] == (unsigned char)i);
+    allo_free(&gen, ptrs[i], 16);
+  }
+
+  free(ptrs);
+  allo_destroy(&gen);
+  printf("Buddy growth tests passed!\n");
 }
 
 #ifndef ALLO_FREESTANDING
@@ -210,6 +248,7 @@ int main(void) {
   test_gen_small_spill();
   test_gen_spill_realloc();
   test_gen_medium_spill();
+  test_gen_buddy_growth();
 #ifndef ALLO_FREESTANDING
   test_gen_init_failure();
 #endif

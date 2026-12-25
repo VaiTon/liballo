@@ -4,7 +4,10 @@
 #include <stdint.h>
 
 #define POOL_COUNT 8
-#define BUDDY_TOTAL_SIZE (16UL * 1024UL * 1024UL) // 16MB for buddy
+// The buddy tier starts with one 16 MiB region and adds a region twice as large
+// as the previous one whenever all are full: 8 regions, about 4 GiB in total.
+#define BUDDY_FIRST_SIZE (16UL * 1024UL * 1024UL)
+#define BUDDY_MAX_REGIONS 8
 #define SMALL_OBJ_LIMIT 2048UL
 #define MEDIUM_OBJ_LIMIT (1024UL * 1024UL)
 
@@ -15,7 +18,8 @@ static const size_t pool_blocks[POOL_COUNT] = {4096, 2048, 1024, 512,
 
 typedef struct {
   allo_t page;
-  allo_t buddy;
+  allo_t buddies[BUDDY_MAX_REGIONS];
+  size_t buddy_count;
   allo_t pools[POOL_COUNT];
 } gen_state_t;
 
@@ -52,6 +56,37 @@ static inline int get_pool_index(size_t size) {
   return pool_index_table[idx];
 }
 
+static bool gen_is_buddy(const gen_state_t *s, const allo_t *a) {
+  for (size_t i = 0; i < s->buddy_count; i++) {
+    if (a == &s->buddies[i])
+      return true;
+  }
+  return false;
+}
+
+static allo_error_t gen_add_buddy(gen_state_t *s) {
+  if (s->buddy_count == BUDDY_MAX_REGIONS)
+    return ALLO_ERR_NOMEM;
+  allo_error_t err =
+      make_buddy_allocator(&s->buddies[s->buddy_count], &s->page, NULL,
+                           BUDDY_FIRST_SIZE << s->buddy_count);
+  if (err == ALLO_OK)
+    s->buddy_count++;
+  return err;
+}
+
+/* Allocates from the buddy tier, growing it when every region is full. */
+static void *gen_buddy_alloc(gen_state_t *s, size_t size) {
+  for (size_t i = 0; i < s->buddy_count; i++) {
+    void *ptr = allo_alloc(&s->buddies[i], size);
+    if (ptr)
+      return ptr;
+  }
+  if (gen_add_buddy(s) != ALLO_OK)
+    return NULL;
+  return allo_alloc(&s->buddies[s->buddy_count - 1], size);
+}
+
 /*
  * Returns the tier that owns `ptr`, or NULL when the pointer was not allocated
  * by this allocator. `size` is only a hint used to probe the expected pool
@@ -69,10 +104,12 @@ static allo_t *gen_owner(gen_state_t *s, const void *ptr, size_t size) {
     if (allo_contains(&s->pools[i], ptr) == ALLO_CONTAINS_YES)
       return &s->pools[i];
   }
-  // Pool buffers are carved out of the buddy buffer, so pools must be checked
-  // before the buddy allocator.
-  if (allo_contains(&s->buddy, ptr) == ALLO_CONTAINS_YES)
-    return &s->buddy;
+  // Pool buffers are carved out of the first buddy region, so pools must be
+  // checked before the buddy regions.
+  for (size_t i = 0; i < s->buddy_count; i++) {
+    if (allo_contains(&s->buddies[i], ptr) == ALLO_CONTAINS_YES)
+      return &s->buddies[i];
+  }
   if (allo_contains(&s->page, ptr) == ALLO_CONTAINS_YES)
     return &s->page;
   return NULL;
@@ -94,13 +131,13 @@ static void *gen_alloc_fn(allo_t *self, size_t size) {
     // The pool for this size class is exhausted: spill to the buddy tier and
     // finally to the OS. This keeps a general-purpose allocator usable even
     // when one size class is over-subscribed.
-    ptr = allo_alloc(&s->buddy, size);
+    ptr = gen_buddy_alloc(s, size);
     if (ptr)
       return ptr;
     return allo_alloc(&s->page, size);
   }
   if (size <= MEDIUM_OBJ_LIMIT) {
-    void *ptr = allo_alloc(&s->buddy, size);
+    void *ptr = gen_buddy_alloc(s, size);
     if (ptr)
       return ptr;
     return allo_alloc(&s->page, size);
@@ -132,7 +169,7 @@ static void *gen_realloc_fn(allo_t *self, void *ptr, size_t old_size,
     if (owner == &s->pools[idx])
       return allo_realloc(owner, ptr, old_size, new_size);
   } else if (new_size <= MEDIUM_OBJ_LIMIT) {
-    if (owner == &s->buddy) {
+    if (gen_is_buddy(s, owner)) {
       void *resized = allo_realloc(owner, ptr, old_size, new_size);
       if (resized)
         return resized;
@@ -173,13 +210,15 @@ static void gen_destroy_fn(allo_t *self) {
   gen_context_t *ctx = (gen_context_t *)self->_state;
   gen_state_t *s = ctx->state;
 
-  // Tear down pools before buddy (they return their buffers to it) and buddy
-  // before page (it returns its buffer and metadata to it). None of these
+  // Tear down pools before the buddy regions (they return their buffers to
+  // them) and the regions before page (they return buffers and metadata to it). None of these
   // allocators destroy their child, so ordering is explicit here.
   for (int i = 0; i < POOL_COUNT; i++) {
     allo_destroy(&s->pools[i]);
   }
-  allo_destroy(&s->buddy);
+  for (size_t i = 0; i < s->buddy_count; i++) {
+    allo_destroy(&s->buddies[i]);
+  }
 
   // `s` itself lives in a page owned by this allocator; destroying the page
   // allocator reclaims it together with every other mapping.
@@ -211,7 +250,8 @@ allo_error_t make_gen_allocator(allo_t *out) {
 
   s->page = page;
 
-  err = make_buddy_allocator(&s->buddy, &s->page, NULL, BUDDY_TOTAL_SIZE);
+  s->buddy_count = 0;
+  err = gen_add_buddy(s);
   if (err != ALLO_OK) {
     page = s->page;
     allo_free(&page, s, sizeof(gen_state_t));
@@ -219,15 +259,15 @@ allo_error_t make_gen_allocator(allo_t *out) {
     return err;
   }
 
-  // Create pools backed by buddy allocator
+  // Create pools backed by the first buddy region
   for (int i = 0; i < POOL_COUNT; i++) {
-    err = make_pool_allocator(&s->pools[i], &s->buddy, NULL, pool_sizes[i],
+    err = make_pool_allocator(&s->pools[i], &s->buddies[0], NULL, pool_sizes[i],
                               pool_blocks[i]);
     if (err != ALLO_OK) {
       // Cleanup already created pools
       for (int j = 0; j < i; j++)
         allo_destroy(&s->pools[j]);
-      allo_destroy(&s->buddy);
+      allo_destroy(&s->buddies[0]);
       page = s->page;
       allo_free(&page, s, sizeof(gen_state_t));
       allo_destroy(&page);
