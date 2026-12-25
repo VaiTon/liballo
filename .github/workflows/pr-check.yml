@@ -11,6 +11,10 @@ on:
   # Starts the same long fuzzing session by hand.
   workflow_dispatch:
 
+# The jobs only need to read the repository.
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
