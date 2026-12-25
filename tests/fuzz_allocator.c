@@ -10,6 +10,12 @@
 // input.
 #define ABSOLUTE_MAX_POINTERS 128
 #define ABSOLUTE_MAX_ALLOC (2 * 1024 * 1024)
+// Large blocks, outside the tracked set, that make the gen allocator add and
+// release buddy regions.
+#define BALLAST_COUNT 64
+#define BALLAST_SIZE ((size_t)1024 * 1024)
+// Blocks used to exhaust one gen size class, so that later requests spill.
+#define DRAIN_MAX 4096
 
 typedef enum {
   OP_ALLOC = 0,
@@ -37,6 +43,33 @@ static size_t fuzz_size(uint16_t raw, size_t maximum, uint8_t selector) {
 }
 
 
+// Alignment and ownership guarantees that every live pointer must satisfy.
+static void check_pointer(allo_t *a, const void *ptr) {
+  if (!ptr)
+    return;
+  if ((uintptr_t)ptr % _Alignof(max_align_t) != 0)
+    abort();
+  if (allo_contains(a, ptr) == ALLO_CONTAINS_NO)
+    abort();
+}
+
+static void toggle_ballast(allo_t *a, unsigned char **ballast, size_t slot) {
+  unsigned char mark = (unsigned char)(slot + 1);
+  if (ballast[slot]) {
+    if (ballast[slot][0] != mark || ballast[slot][BALLAST_SIZE - 1] != mark)
+      abort();
+    allo_free(a, ballast[slot], BALLAST_SIZE);
+    ballast[slot] = NULL;
+    return;
+  }
+  ballast[slot] = allo_alloc(a, BALLAST_SIZE);
+  if (ballast[slot]) {
+    check_pointer(a, ballast[slot]);
+    ballast[slot][0] = mark;
+    ballast[slot][BALLAST_SIZE - 1] = mark;
+  }
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
   // Need at least enough bytes for global config (selector + max_ptrs +
   // max_alloc)
@@ -44,7 +77,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
     return 0;
 
   // --- 1. Global Configuration via Input ---
-  uint8_t selector = Data[0] % 7;
+  uint8_t selector = Data[0] % 10;
 
   // Determine how many pointers we will track in this run (1 to
   // ABSOLUTE_MAX_POINTERS)
@@ -59,8 +92,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
 
   allo_t a;
   allo_t child;
+  allo_t secondary; // fallback target, or the allocator wrapped by the mutex
   void *backing_buffer = NULL;
   int is_complex = 0;
+  int is_gen = 0;
+  unsigned char *ballast[BALLAST_COUNT] = {0};
+  static void *drained[DRAIN_MAX];
+  size_t drained_count = 0;
+  size_t drained_size = 0;
 
   // --- 2. Allocator Instantiation via Input ---
   switch (selector) {
@@ -138,7 +177,56 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
   case 6: // Gen Allocator
     if (make_gen_allocator(&a) != ALLO_OK)
       return 0;
-    is_complex = 0;
+    is_gen = 1;
+    break;
+  case 7: // Pool Allocator over a caller buffer of exactly the needed size
+  {
+    if (offset + 2 > Size)
+      return 0;
+    size_t align = _Alignof(max_align_t);
+    size_t block_size = ((size_t)(Data[offset] % 32) + 1) * align;
+    size_t total_blocks = (size_t)Data[offset + 1] + 1;
+    offset += 2;
+    backing_buffer = malloc(block_size * total_blocks);
+    // A size that would need rounding must be refused.
+    if (make_pool_allocator(&a, NULL, backing_buffer, block_size - 1,
+                            total_blocks) != ALLO_ERR_INVAL)
+      abort();
+    if (make_pool_allocator(&a, NULL, backing_buffer, block_size,
+                            total_blocks) != ALLO_OK)
+      abort();
+    is_complex = 1;
+    break;
+  }
+  case 8: // Fallback: a small primary that fills up, then libc
+  {
+    if (offset + 1 > Size)
+      return 0;
+    int kind = Data[offset++] % 3;
+    if (make_c_allocator(&secondary) != ALLO_OK)
+      return 0;
+    allo_error_t err;
+    if (kind == 0) {
+      backing_buffer = malloc(4096);
+      err = make_fixed_buf_allocator(&child, backing_buffer, 4096);
+    } else if (kind == 1) {
+      err = make_pool_allocator(&child, &secondary, NULL, 256, 16);
+    } else {
+      err = make_buddy_allocator(&child, &secondary, NULL, 16384);
+    }
+    if (err != ALLO_OK ||
+        make_fallback_allocator(&a, &child, &secondary) != ALLO_OK)
+      abort();
+    is_complex = 5;
+    break;
+  }
+  case 9: // Mutex wrapper around the gen allocator
+    if (make_gen_allocator(&secondary) != ALLO_OK)
+      return 0;
+    if (make_mtx_allocator(&a, &secondary) != ALLO_OK)
+      abort();
+    is_complex = 6;
+    is_gen = 1;
     break;
   default:
     return 0;
@@ -148,10 +236,33 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
   tracker_t tracked[ABSOLUTE_MAX_POINTERS];
   memset(tracked, 0, sizeof(tracked));
 
+  if (is_gen && offset + 2 <= Size) {
+    size_t blocks = Data[offset] % (BALLAST_COUNT + 1);
+    uint8_t drain = Data[offset + 1];
+    offset += 2;
+    for (size_t i = 0; i < blocks; i++)
+      toggle_ballast(&a, ballast, i);
+    if (drain & 0x80) {
+      drained_size = (size_t)16 << (drain & 7);
+      size_t wanted = 65536 / drained_size; // the capacity of that pool
+      while (drained_count < wanted) {
+        void *ptr = allo_alloc(&a, drained_size);
+        if (!ptr)
+          break;
+        drained[drained_count++] = ptr;
+      }
+    }
+  }
+
   // --- 4. Operation Loop ---
   while (offset < Size) {
     uint8_t op_byte = Data[offset++];
     operation_t op = (op_byte & 0x03) % OP_COUNT;
+
+    if (is_gen && (op_byte & 0x03) == 3) {
+      toggle_ballast(&a, ballast, (op_byte >> 2) % BALLAST_COUNT);
+      continue;
+    }
 
     // Target an index within our currently active max pointers
     uint8_t index = (op_byte >> 2) % active_max_pointers;
@@ -176,6 +287,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
       }
 
       void *new_ptr = allo_alloc(&a, alloc_size);
+      check_pointer(&a, new_ptr);
       tracked[index].ptr = new_ptr;
       tracked[index].size = new_ptr ? alloc_size : 0;
       tracked[index].magic =
@@ -220,6 +332,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
       void *new_ptr =
           allo_realloc(&a, tracked[index].ptr, tracked[index].size, new_size);
 
+      check_pointer(&a, new_ptr);
       if (new_ptr || new_size == 0) {
         size_t preserved_size =
             tracked[index].size < new_size ? tracked[index].size : new_size;
@@ -256,9 +369,25 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
     }
   }
 
+  for (size_t i = 0; i < BALLAST_COUNT; i++) {
+    if (ballast[i])
+      toggle_ballast(&a, ballast, i);
+  }
+  for (size_t i = 0; i < drained_count; i++)
+    allo_free(&a, drained[i], drained_size);
+
   allo_destroy(&a);
   if (is_complex == 1) {
+    // The buffer must be usable again once the allocator is destroyed.
+    if (selector == 7)
+      memset(backing_buffer, 0, _Alignof(max_align_t));
     free(backing_buffer);
+  } else if (is_complex == 5) {
+    allo_destroy(&child);
+    allo_destroy(&secondary);
+    free(backing_buffer);
+  } else if (is_complex == 6) {
+    allo_destroy(&secondary);
   } else if (is_complex >= 2) {
     allo_destroy(&child);
   }
