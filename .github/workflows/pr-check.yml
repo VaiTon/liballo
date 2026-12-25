@@ -5,9 +5,15 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  schedule:
+    # Weekly long fuzzing session (Mondays, 03:17 UTC).
+    - cron: '17 3 * * 1'
+  # Starts the same long fuzzing session by hand.
+  workflow_dispatch:
 
 jobs:
   build-and-test:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     strategy:
       matrix:
         cc: [gcc, clang]
@@ -39,6 +45,7 @@ jobs:
 
   # Code paths that the default build on Linux with GCC or Clang never takes.
   fallback-paths:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     strategy:
       matrix:
         cc: [gcc, clang]
@@ -69,6 +76,7 @@ jobs:
         run: meson test -C build-fallback --print-errorlogs
 
   freestanding:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -94,6 +102,7 @@ jobs:
         run: meson test -C build-freestanding --print-errorlogs
 
   benchmark:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -119,8 +128,6 @@ jobs:
         run: meson test -C build-bench --benchmark -v
 
   fuzz:
-    # Only run fuzzing for pull requests (skip on push-to-main to keep main fast)
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -138,6 +145,14 @@ jobs:
           python3 -m pip install --upgrade pip
           python3 -m pip install meson
 
+      # The corpus found by earlier runs, so each run resumes where they stopped.
+      - name: Restore fuzzing corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache/restore@v6
+        with:
+          path: fuzz_cache
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-
+
       - name: Prepare AFL build and corpus
         env:
           CC: afl-clang-lto
@@ -145,11 +160,38 @@ jobs:
         run: |
           chmod +x ./scripts/fuzz.sh
           ./scripts/fuzz.sh
+          for f in fuzz_cache/*; do
+            if [ -f "$f" ]; then cp "$f" "fuzz_in/cached_$(basename "$f")"; fi
+          done
 
-      - name: Run afl-fuzz for 30s
+      - name: Run afl-fuzz
         env:
           AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES: 1
           AFL_SKIP_CPUFREQ: 1
+          # 30 minutes on weekly and manual runs, 60 seconds on pushes and PRs.
+          FUZZ_SECONDS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 1800 || 60 }}
         run: |
-          afl-fuzz -i fuzz_in -o fuzz_out -V 30 -- ./build-afl/tests/fuzz_allocator @@
-          test -z "$(find fuzz_out -type f -path '*/crashes/id:*' -print -quit)"
+          afl-fuzz -i fuzz_in -o fuzz_out -V "$FUZZ_SECONDS" -t 5000+ -m none -- ./build-afl/tests/fuzz_allocator
+
+      # Keep only the inputs that add coverage, so the cache does not grow forever.
+      - name: Minimize corpus
+        run: |
+          rm -rf fuzz_cache
+          afl-cmin -i fuzz_out/default/queue -o fuzz_cache -t 5000 -m none -- ./build-afl/tests/fuzz_allocator @@
+
+      - name: Save fuzzing corpus
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache/save@v6
+        with:
+          path: fuzz_cache
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check for crashes
+        run: test -z "$(find fuzz_out -type f -path '*/crashes/id:*' -print -quit)"
+
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes
+          path: fuzz_out/default/crashes
+          if-no-files-found: ignore
