@@ -18,10 +18,11 @@ void test_alignment(void) {
   allo_t a2;
   char buffer[1024];
   // Align the external buffer to the allocator's public alignment guarantee.
-  void *aligned_buffer =
-      (void *)(((uintptr_t)buffer + _Alignof(max_align_t) - 1) &
-               ~((uintptr_t)_Alignof(max_align_t) - 1));
-  assert(make_fixed_buf_allocator(&a2, aligned_buffer, 1024) == ALLO_OK);
+  uintptr_t raw = (uintptr_t)buffer;
+  uintptr_t aligned = (raw + _Alignof(max_align_t) - 1) &
+                      ~((uintptr_t)_Alignof(max_align_t) - 1);
+  size_t usable = sizeof(buffer) - (size_t)(aligned - raw);
+  assert(make_fixed_buf_allocator(&a2, (void *)aligned, usable) == ALLO_OK);
   void *p1_b = allo_alloc(&a2, 1);
   void *p2_b = allo_alloc(&a2, 1);
   assert(((uintptr_t)p1_b % _Alignof(max_align_t)) == 0);
